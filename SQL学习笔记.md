@@ -138,3 +138,57 @@ WHERE mail !~ '正则表达式'
 | `[A-Za-z0-9._-]*` | 后面可以是字母/数字/下划线/点/破折号，零个或多个 |
 | `@leetcode\.com` | 固定域名，`.` 要转义 |
 | `$` | 结尾 |
+
+## INITCAP
+相当于Python的 .title()
+首字母大写，其余全小写
+
+aLice → Alice
+bOB   → Bob
+
+用法：
+SELECT user_id, INITCAP(name) FROM Users ORDER BY user_id
+
+## 字符串函数对照
+
+| SQL | Python | 作用 |
+|-----|--------|------|
+| INITCAP(name) | .title() | 每个单词首字母大写 |
+| UPPER(str) | .upper() | 全部大写 |
+| LOWER(str) | .lower() | 全部小写 |
+| CONCAT(a,b) | a + b | 拼接多个字段 |
+Python:  "M" + "arry ann"
+SQL:     "M" || "arry ann"
+
+## 只让第一个字母大写（不用INITCAP）
+INITCAP会让每个单词首字母都大写，遇到空格就失效
+要用：
+UPPER(LEFT(name,1)) || LOWER(SUBSTRING(name,2))
+→ 第一个字母大写 + 剩下全小写
+
+## INITCAP适用场景
+名字里没有空格时用，有空格慎用
+
+# SQL 字符串长度函数
+
+| 数据库 | 函数 |
+|---|---|
+| PostgreSQL | `LENGTH()` |
+| MySQL | `LENGTH()` |
+| SQL Server | `LEN()` |
+| Oracle | `LENGTH()` |
+
+## COUNT DISTINCT（计算唯一值数量）
+
+-- 错误写法（PostgreSQL 不支持）
+unique(column)
+
+-- 正确写法
+COUNT(DISTINCT column)
+
+## INNER JOIN 的 NULL 行为
+
+INNER JOIN 只看 ON 条件里的字段，其他字段有没有 null 无所谓。
+
+- ON 条件能匹配 → 保留整行
+- ON 条件匹配不上 → 整行丢弃
