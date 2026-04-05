@@ -192,3 +192,97 @@ INNER JOIN 只看 ON 条件里的字段，其他字段有没有 null 无所谓�
 
 - ON 条件能匹配 → 保留整行
 - ON 条件匹配不上 → 整行丢弃
+
+## 窗口函数
+
+### 基本语法
+函数名() OVER (PARTITION BY 列 ORDER BY 列 DESC)
+
+- PARTITION BY — 分组（相当于窗口版的 GROUP BY，但保留所有行）
+- ORDER BY — 组内排序
+- OVER — 固定搭配，定义窗口范围
+
+### GROUP BY vs PARTITION BY
+| | GROUP BY | PARTITION BY |
+|---|---|---|
+| 作用 | 分组并折叠行 | 分组但保留所有行 |
+| 结果行数 | 每组只剩一行 | 原表行数不变 |
+| 理解 | 聚合压缩 | 算完贴回每一行 |
+
+### 常见窗口函数
+| 函数 | 括号 | 说明 |
+|---|---|---|
+| RANK() | 空 | 排名（并列跳号） |
+| DENSE_RANK() | 空 | 排名（并列不跳号） |
+| ROW_NUMBER() | 空 | 行号 |
+| SUM(col) | 有参数 | 分组求和 |
+| LAG(col, n) | 有参数 | 取前n行的值 |
+
+---
+
+## 宽表转长表（Unpivot）
+
+### PostgreSQL — UNNEST 双数组
+SELECT product_id, store, price
+FROM Products,
+UNNEST(
+    ARRAY['store1', 'store2', 'store3'],
+    ARRAY[store1, store2, store3]
+) AS t(store, price)
+WHERE price IS NOT NULL
+
+### SQL Server / Oracle / BigQuery — 原生 UNPIVOT
+SELECT product_id, store, price
+FROM Products
+UNPIVOT (price FOR store IN (store1, store2, store3))
+
+### MySQL — 只能 UNION ALL
+SELECT product_id, 'store1' AS store, store1 AS price FROM Products WHERE store1 IS NOT NULL
+UNION ALL
+SELECT product_id, 'store2' AS store, store2 AS price FROM Products WHERE store2 IS NOT NULL
+
+### pandas 对应
+df.melt(id_vars='product_id', var_name='store', value_name='price').dropna()
+# melt = 宽→长，pivot = 长→宽
+
+---
+
+## CASE WHEN
+SELECT employee_id,
+    CASE WHEN 条件1 THEN 值1
+         WHEN 条件2 THEN 值2
+         ELSE 默认值
+    END AS 列别名
+FROM 表
+
+---
+
+## 运算符
+### 算术
++  -  *  /  %（取模）
+# Oracle 取模用 MOD(n, 2) 函数
+
+### 比较
+=  !=  <>  >  >=  <  <=
+BETWEEN a AND b
+IN (...)
+IS NULL / IS NOT NULL
+LIKE 'M%'   -- % 多个字符，_ 单个字符
+
+### 逻辑
+AND  OR  NOT
+
+### 注意
+- 判断 NULL 只能用 IS NULL，不能用 = NULL
+
+---
+
+## 日期处理
+
+### 提取年份（推荐，比 BETWEEN 简洁）
+WHERE EXTRACT(YEAR FROM time_stamp) = 2020
+-- 或
+WHERE DATE_PART('year', time_stamp) = 2020
+
+### BETWEEN 写法（容易写错边界）
+WHERE time_stamp BETWEEN '2020-01-01 00:00:00' AND '2020-12-31 23:59:59'
