@@ -286,3 +286,173 @@ WHERE DATE_PART('year', time_stamp) = 2020
 
 ### BETWEEN 写法（容易写错边界）
 WHERE time_stamp BETWEEN '2020-01-01 00:00:00' AND '2020-12-31 23:59:59'
+
+## 1. JOIN 的五种类型
+
+| JOIN 类型 | 说明 |
+|-----------|------|
+| `INNER JOIN` | 只返回两表都匹配的行 |
+| `LEFT JOIN` | 返回左表所有行 + 右表匹配的行（不匹配则为 NULL） |
+| `RIGHT JOIN` | 返回右表所有行 + 左表匹配的行（不匹配则为 NULL） |
+| `FULL OUTER JOIN` | 返回两表所有行，不匹配的一侧为 NULL |
+| `CROSS JOIN` | 返回两表的笛卡尔积（每行 × 每行） |
+
+> MySQL 不支持 `FULL OUTER JOIN`，需要用 `LEFT JOIN UNION RIGHT JOIN` 模拟。
+
+---
+
+## 2. COALESCE
+
+从左到右扫，返回第一个不是 NULL 的值，全是 NULL 才返回 NULL。
+```sql
+COALESCE(值1, 值2, 值3, ...)
+```
+
+### 常见用法
+```sql
+-- 替换 NULL 为默认值
+SELECT COALESCE(salary, 0) FROM Employees
+
+-- 链式兜底
+SELECT COALESCE(nickname, first_name, '未知用户')
+
+-- FULL JOIN 后两列合并取非 NULL 的那个
+SELECT COALESCE(e.employee_id, s.employee_id)
+
+-- 计算时防止 NULL 传染（NULL + 任何数 = NULL）
+SELECT price * COALESCE(quantity, 0)
+```
+
+### 与其他函数对比
+
+| 函数 | 参数个数 | 支持数据库 |
+|------|---------|-----------|
+| `COALESCE(a, b, c...)` | 多个 | 所有 SQL 标准 ✅ |
+| `IFNULL(a, b)` | 只有2个 | MySQL / SQLite |
+| `ISNULL(a, b)` | 只有2个 | SQL Server |
+
+> 推荐用 COALESCE，SQL 标准，哪个数据库都能用。
+
+---
+
+## 3. 子查询别名与 ORDER BY
+
+`COALESCE` 等处理后的列要起别名，`ORDER BY` 用别名排序，否则排的是原列（可能含 NULL）。
+```sql
+SELECT COALESCE(e.employee_id, s.employee_id) AS employee_id
+FROM ...
+ORDER BY employee_id ASC  -- 排的是处理后的值，正确
+```
+
+---
+
+## 4. NOT IN 子查询
+
+语义比 LEFT JOIN 更直白，适合"不在某个集合里"的场景。
+```sql
+SELECT employee_id
+FROM Employees
+WHERE salary < 30000
+  AND manager_id IS NOT NULL
+  AND manager_id NOT IN (SELECT employee_id FROM Employees)
+```
+
+> 注意：NOT IN 子查询结果含 NULL 时会出问题，确保子查询字段是主键或非空列。
+
+---
+
+## 5. 正则表达式（PostgreSQL 用 `~`）
+
+### 常用符号
+
+| 符号 | 含义 |
+|------|------|
+| `^` | 字符串开头 |
+| `$` | 字符串结尾 |
+| `*` | 0个或多个 |
+| `+` | 1个或多个 |
+| `?` | 0个或1个 |
+| `{n}` | 恰好n个 |
+| `{n,}` | n个或更多 |
+| `{n,m}` | n到m个 |
+| `[abc]` | 字符集合 |
+| `[^abc]` | 排除字符集合 |
+| `\.` | 转义点号（字面量） |
+| `\y` | 单词边界 |
+
+### 使用场景
+```sql
+-- 验证整个字段（如邮箱）：用 ^ 和 $
+WHERE email ~ '^[a-zA-Z0-9_]+@[a-zA-Z]+\.com$'
+
+-- 字段里包含某模式：不加 ^ $
+WHERE description ~ 'SN[0-9]{4}-[0-9]{4}'
+
+-- 精确边界截断（防止前后多出字符）：用 \y
+WHERE description ~ '\ySN[0-9]{4}-[0-9]{4}\y'
+```
+
+### 常见坑
+
+- `*` 允许零个，字段不能为空时要用 `+`
+- `{4}` 只保证匹配4个，不阻止前后还有更多数字，要用 `\y` 截断
+- `^` `$` 是整串匹配，用于"整个字段就是要验证的内容"，不能用于"包含某模式"
+
+---
+
+## 6. COUNT 的注意事项
+
+- `COUNT(列名)`：不计 NULL，列全为 NULL 时结果为 0
+- `COUNT(*)`：数行数，不受 NULL 影响
+```sql
+-- 错误：WHERE 已过滤成 NULL，COUNT(列名) 结果全为 0
+WHERE return_date IS NULL
+HAVING COUNT(return_date) = ...
+
+-- 正确：用 COUNT(*) 数行
+HAVING COUNT(*) = ...
+```
+
+---
+
+## 7. WITH（CTE，公共表表达式）
+
+给子查询起名字，方便复用，让代码更清晰。
+```sql
+WITH user_stats AS (
+    SELECT user_id,
+           COUNT(*) AS prompt_count,
+           ROUND(AVG(tokens), 2) AS avg_tokens
+    FROM prompts
+    GROUP BY user_id
+    HAVING COUNT(*) >= 3
+)
+SELECT * FROM user_stats WHERE ...
+```
+
+> `WITH xxx AS (...)` = 先建一张临时表，后面直接用表名引用。
+
+---
+
+## 8. DISTINCT JOIN vs EXISTS
+
+两种写法都能实现"至少存在一个满足条件的记录"：
+```sql
+-- DISTINCT JOIN（更直观）
+SELECT DISTINCT u.user_id, u.prompt_count, u.avg_tokens
+FROM user_stats u JOIN prompts p ON p.user_id = u.user_id
+WHERE p.tokens > u.avg_tokens
+ORDER BY avg_tokens DESC, user_id ASC
+
+-- EXISTS（语义化）
+SELECT u.user_id, u.prompt_count, u.avg_tokens
+FROM user_stats u
+WHERE EXISTS (
+    SELECT 1 FROM prompts p
+    WHERE p.user_id = u.user_id
+    AND p.tokens > u.avg_tokens
+)
+ORDER BY avg_tokens DESC, user_id ASC
+```
+
+> DISTINCT JOIN 更直观，EXISTS 更语义化，结果一样，按喜好选。
