@@ -456,3 +456,110 @@ ORDER BY avg_tokens DESC, user_id ASC
 ```
 
 > DISTINCT JOIN 更直观，EXISTS 更语义化，结果一样，按喜好选。
+
+## 1. 窗口函数基础
+
+### 基本结构
+函数() OVER (PARTITION BY 分组列 ORDER BY 排序列 DESC)
+
+### PARTITION BY vs GROUP BY
+- GROUP BY = 压缩分类，多行变一行，关心每组的汇总结果
+- PARTITION BY = 划区分类，行数不变，每行贴上组内计算结果
+
+### 三种排名函数
+| 函数 | 示例（100,100,90,80） | 特点 |
+|------|----------------------|------|
+| RANK() | 1,1,3,4 | 并列后跳号 |
+| DENSE_RANK() | 1,1,2,3 | 并列后不跳号 |
+| ROW_NUMBER() | 1,2,3,4 | 强制唯一，并列随机分 |
+
+> 有并列且要全取 → DENSE_RANK；需要严格唯一序号 → ROW_NUMBER
+
+### 窗口聚合函数
+- COUNT(*) OVER (PARTITION BY col)  -- 组内行数
+- SUM(col) OVER (PARTITION BY col)  -- 组内总和
+- AVG(col) OVER (PARTITION BY col)  -- 组内平均
+- MAX/MIN() OVER (PARTITION BY col) -- 组内最大/最小
+- LAG/LEAD() OVER (PARTITION BY col ORDER BY col) -- 上/下一行的值
+
+> 任何聚合 + OVER = 不压缩行的组内计算，不只是排名
+
+---
+
+## 2. CTE 子表
+
+WITH cte AS (
+    SELECT ...
+)
+SELECT * FROM cte WHERE ...
+
+-- 多个CTE，后面可以引用前面
+WITH a AS (...),
+b AS (SELECT ... FROM a)
+SELECT * FROM b
+
+---
+
+## 3. 常见坑
+
+### 整数除法截断
+- 1 / 3 = 0              ❌
+- 1::numeric / 3 = 0.33  ✅
+
+### COUNT 去重
+- COUNT(player_id)          -- 数行数，有重复
+- COUNT(DISTINCT player_id) -- 数不同值
+
+### GROUP BY 用 id 而非 name
+- GROUP BY e2.id, e2.name  ✅ 同名不同人不会被合并
+- GROUP BY e2.name         ❌ 同名合并成一行
+
+### ROUND 类型（PostgreSQL）
+- ROUND(SUM(col)::numeric, 2)  ✅
+- ROUND(SUM(col), 2)           ❌ double precision报错
+
+---
+
+## 4. LEFT JOIN 利用 NULL
+
+FROM first_login f
+LEFT JOIN Activity a
+    ON f.player_id = a.player_id
+    AND a.event_date = f.first_date + 1
+
+-- COUNT(右表列) 自动跳过NULL
+SELECT COUNT(a.player_id) / COUNT(f.player_id)
+
+> 判断"有没有"类的题，LEFT JOIN + COUNT(右表列) 比多层嵌套干净
+
+---
+
+## 5. 双向关系用 UNION ALL
+
+触发条件：同一列有两种角色（好友/转账/比赛）
+
+WITH cte AS (
+    SELECT requester_id AS id FROM RequestAccepted
+    UNION ALL
+    SELECT accepter_id AS id FROM RequestAccepted
+)
+SELECT id, COUNT(*) AS num
+FROM cte
+GROUP BY id
+ORDER BY num DESC
+LIMIT 1
+
+- UNION    去重，计数题会漏数据
+- UNION ALL 保留重复行，计数题用这个
+
+---
+
+## 6. 筛选重复/唯一值
+
+-- 至少跟一个人相同
+WHERE col IN (SELECT col FROM t GROUP BY col HAVING COUNT(*) > 1)
+
+-- 跟所有人都不同
+WHERE col IN (SELECT col FROM t GROUP BY col HAVING COUNT(*) = 1)
+
+> 优化：用 COUNT(*) OVER (PARTITION BY col) 一次扫表贴标签，再 WHERE 过滤，避免多次扫表
