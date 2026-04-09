@@ -563,3 +563,85 @@ WHERE col IN (SELECT col FROM t GROUP BY col HAVING COUNT(*) > 1)
 WHERE col IN (SELECT col FROM t GROUP BY col HAVING COUNT(*) = 1)
 
 > 优化：用 COUNT(*) OVER (PARTITION BY col) 一次扫表贴标签，再 WHERE 过滤，避免多次扫表
+
+## 7. 日期处理
+
+```sql
+-- 格式化为年月
+TO_CHAR(trans_date, 'YYYY-MM') AS month
+
+-- 日期加减
+visited_on - INTERVAL '6 day'
+visited_on + INTERVAL '1 month'
+```
+
+| 需求 | PostgreSQL | Pandas |
+|------|-----------|--------|
+| 格式化年月 | `TO_CHAR(date, 'YYYY-MM')` | `.dt.to_period('M')` |
+| 取年/月 | `EXTRACT(YEAR/MONTH FROM date)` | `.dt.year / .dt.month` |
+| 取星期 | `EXTRACT(DOW FROM date)` 0=周日 6=周六 | `.dt.dayofweek` |
+
+---
+
+## 8. CTE
+
+多个 CTE 用逗号连接，不能写两个 WITH：
+
+```sql
+WITH cte1 AS (...),
+cte2 AS (...)
+SELECT ...
+```
+
+---
+
+## 9. GROUP BY 补充
+
+- GROUP BY 里可以直接塞函数：`GROUP BY TO_CHAR(trans_date, 'YYYY-MM')`
+- 支持序号写法 `GROUP BY 1, 2`（PostgreSQL/MySQL 支持，Oracle/SQL Server 不支持）
+- ⚠️ 生产环境慎用序号，列顺序变了语义悄悄变
+
+SQL 执行顺序：`FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY`
+- GROUP BY 执行时 SELECT 还没执行，别名不能用在 GROUP BY
+- ORDER BY 在 SELECT 之后，别名可以用
+
+---
+
+## 10. CASE WHEN 塞进聚合函数
+
+```sql
+-- 一次查询同时算全部和条件统计，避免多 CTE + JOIN
+SUM(CASE WHEN state = 'approved' THEN amount ELSE 0 END) AS approved_total
+COUNT(CASE WHEN state = 'approved' THEN 1 END) AS approved_count
+```
+
+---
+
+## 11. 窗口函数滑动窗口
+
+```sql
+-- 累计求和，等价于 Pandas .cumsum()
+SUM(amount) OVER (ORDER BY turn)
+
+-- 滑动窗口（当前行往前6行共7行），等价于 Pandas .rolling(7).sum()
+SUM(amount) OVER (ORDER BY visited_on ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)
+```
+
+- `ROWS BETWEEN` 只能连续数行，不能跳行
+- 想只取工作日等特殊行，先 WHERE 过滤再套窗口函数
+
+### 滑动窗口两种实现方式
+
+**窗口函数**：定一个框沿数据滑动，数据库内部处理
+
+**自连接**：每个日期用 BETWEEN 把窗口内的行 JOIN 进来，展开再聚合
+
+```sql
+JOIN Customer c
+ON c.visited_on BETWEEN t1.visited_on - INTERVAL '6 day' AND t1.visited_on
+GROUP BY t1.visited_on
+```
+
+- 两者结果等价，数据量大时自连接性能差
+- ⚠️ 自连接只保证"6天前那天有数据"，不保证窗口内满7天，有边界漏洞
+- 有重复日期数据时，要先按天 GROUP BY 聚合再做滑动窗口，否则窗口按行数不按天数
