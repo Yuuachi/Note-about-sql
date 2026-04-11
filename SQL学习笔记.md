@@ -645,3 +645,82 @@ GROUP BY t1.visited_on
 - 两者结果等价，数据量大时自连接性能差
 - ⚠️ 自连接只保证"6天前那天有数据"，不保证窗口内满7天，有边界漏洞
 - 有重复日期数据时，要先按天 GROUP BY 聚合再做滑动窗口，否则窗口按行数不按天数
+
+
+## 12. 没有记录也要报 0 的问题
+
+**本质：LEFT JOIN + CASE/COALESCE 处理 NULL**
+
+- `LEFT JOIN` 保留主表所有行，没有记录的用户列为 NULL
+- `CASE WHEN` 在行级别把 NULL 消灭成 0
+- `COALESCE` 在聚合结果级别兜底
+
+```sql
+SELECT s.user_id,
+    ROUND(
+        SUM(CASE WHEN c.action = 'confirmed' THEN 1 ELSE 0 END) / COUNT(s.user_id),
+        2
+    ) AS confirmation_rate
+FROM Signups s
+LEFT JOIN Confirmations c ON s.user_id = c.user_id
+GROUP BY s.user_id
+```
+
+**NULL 出现在哪层，就在哪层消灭：**
+- 行级别 NULL → `CASE` 在聚合内部处理
+- 聚合结果 NULL → `COALESCE` 包在外面
+
+---
+
+## 13. CASE WHEN 直接嵌在聚合函数里
+
+不需要 CTE 预处理，`SUM(CASE WHEN ... END)` 就是最终形态：
+
+```sql
+SELECT
+    transaction_date,
+    SUM(CASE WHEN amount % 2 = 1 THEN amount ELSE 0 END) AS odd_sum,
+    SUM(CASE WHEN amount % 2 = 0 THEN amount ELSE 0 END) AS even_sum
+FROM transactions
+GROUP BY transaction_date
+ORDER BY transaction_date
+```
+
+---
+
+## 14. 相关子查询（Correlated Subquery）
+
+子查询引用外层表别名，隐式做关联，**每行执行一次**，性能差：
+
+```sql
+SELECT s.user_id,
+    COALESCE((
+        SELECT ROUND(AVG(score), 2)
+        FROM Confirmations c
+        WHERE c.user_id = s.user_id
+    ), 0) AS confirmation_rate
+FROM Signups s
+```
+
+---
+
+## 15. 窗口函数取首尾值
+
+### LAST_VALUE 的坑
+
+默认框架 `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`，框架随当前行动态扩张，`LAST_VALUE` 每行返回的都是自己。
+
+**推荐方案：倒序 FIRST_VALUE，完全绕开问题**
+```sql
+FIRST_VALUE(score) OVER (PARTITION BY student_id, subject ORDER BY exam_date DESC)
+```
+
+`FIRST_VALUE` = 排序 + 取值一步完成，比 ROW_NUMBER 还要 JOIN 回去取值更简洁。
+
+### 窗口概念区分
+
+| 概念 | 作用 |
+|------|------|
+| `PARTITION BY` | 静态划分分组边界 |
+| `ORDER BY`（窗口内） | 决定组内排序 |
+| 窗口框架 | 动态决定每行参与计算的行范围，默认第一行到当前行 |
